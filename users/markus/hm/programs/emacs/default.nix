@@ -432,7 +432,8 @@
               (load "/home/markus/roam/hs-support/server/emacs/roam-server.el")
               (with-eval-after-load 'org
                 (define-key org-mode-map (kbd "C-c g") #'roam-geometry-preview)
-                (define-key org-mode-map (kbd "C-c b") #'roam-eval-row))
+                (define-key org-mode-map (kbd "C-c b") #'roam-eval-row)
+                (define-key org-mode-map (kbd "C-c t") #'roam-tex-export))
               (lsp-register-client
                (make-lsp-client
                 :new-connection (lsp-stdio-connection
