@@ -177,6 +177,8 @@
           :config
           ;; If you're using a vertical completion framework, you might want a more informative completion interface
           (setq org-roam-database-connector 'sqlite-builtin)
+          ;; Bewertungsblätter und Klassenlisten (Schülernamen) bleiben aus der Datenbank
+          (setq org-roam-file-exclude-regexp (list "data/" "\\.eval\\.org\\'" "klassen/"))
           (org-roam-db-autosync-mode)
           (add-to-list 'org-roam-capture-templates
             '("d" "default" plain "%?"
@@ -417,47 +419,6 @@
                     lsp-modeline-code-actions-enable nil
                     lsp-signature-auto-activate nil)
                 (lsp-deferred)))
-            (defvar markus/roam-geometry-buffer "*Geometrie*"
-              "Buffer that shows the SVG preview of the geometry block at point.")
-            (defvar-local markus/roam-geometry--timer nil)
-            (defun markus/roam-geometry--show (resp)
-              "Render RESP (the roam/geometry result) into the preview buffer."
-              (let ((svg (lsp-get resp :svg))
-                    (err (lsp-get resp :error)))
-                (with-current-buffer (get-buffer-create markus/roam-geometry-buffer)
-                  (let ((inhibit-read-only t))
-                    (if err
-                        (progn (goto-char (point-min))
-                               (unless (looking-at-p "Geometrie:") (insert "Geometrie: " err "\n")))
-                      (erase-buffer)
-                      (insert-image (create-image (encode-coding-string svg 'utf-8) 'svg t :scale 2.0))
-                      (insert "\n")))
-                  (unless (derived-mode-p 'special-mode) (special-mode)))))
-            (defun markus/roam-geometry-refresh ()
-              "Refresh the preview if it is visible and point is still in a geometry block."
-              (setq markus/roam-geometry--timer nil)
-              (when (and (bound-and-true-p lsp-mode)
-                         (get-buffer-window markus/roam-geometry-buffer))
-                (lsp-request-async "roam/geometry" (lsp--text-document-position-params)
-                                   #'markus/roam-geometry--show
-                                   :mode 'current :cancel-token :roam-geometry)))
-            (defun markus/roam-geometry--schedule (&rest _)
-              (when (and (not markus/roam-geometry--timer)
-                         (get-buffer-window markus/roam-geometry-buffer))
-                (setq markus/roam-geometry--timer
-                      (run-with-idle-timer 0.6 nil
-                                           (lambda (buf) (when (buffer-live-p buf)
-                                                           (with-current-buffer buf (markus/roam-geometry-refresh))))
-                                           (current-buffer)))))
-            (defun markus/roam-geometry-preview ()
-              "Show the geometry block at point as SVG in a side window.
-             While the window stays open, the preview follows edits in this buffer."
-              (interactive)
-              (markus/roam-geometry--show (lsp-request "roam/geometry" (lsp--text-document-position-params)))
-              (display-buffer markus/roam-geometry-buffer
-                              '((display-buffer-reuse-window display-buffer-in-side-window)
-                                (side . right) (window-width . 0.4)))
-              (add-hook 'after-change-functions #'markus/roam-geometry--schedule nil t))
           :init (setq lsp-keymap-prefix "C-c l")
           :hook (haskell-mode . lsp-deferred)
                 (haskell-literate-mode . lsp-deferred)
@@ -467,8 +428,11 @@
               (setq read-process-output-max (* 1024 1024))
               (setq gc-cons-threshold 100000000)
               (add-to-list 'lsp-language-id-configuration '(org-mode . "org"))
+              ;; Geometrie-Vorschau und Bewertungsassistent kommen mit dem Server
+              (load "/home/markus/roam/hs-support/server/emacs/roam-server.el")
               (with-eval-after-load 'org
-                (define-key org-mode-map (kbd "C-c g") #'markus/roam-geometry-preview))
+                (define-key org-mode-map (kbd "C-c g") #'roam-geometry-preview)
+                (define-key org-mode-map (kbd "C-c b") #'roam-eval-row))
               (lsp-register-client
                (make-lsp-client
                 :new-connection (lsp-stdio-connection
