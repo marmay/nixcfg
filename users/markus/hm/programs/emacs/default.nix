@@ -418,6 +418,7 @@
                     lsp-headerline-breadcrumb-enable nil
                     lsp-modeline-code-actions-enable nil
                     lsp-signature-auto-activate nil)
+                (roam-mode 1)
                 (lsp-deferred)))
           :init (setq lsp-keymap-prefix "C-c l")
           :hook (haskell-mode . lsp-deferred)
@@ -430,11 +431,7 @@
               (add-to-list 'lsp-language-id-configuration '(org-mode . "org"))
               ;; Geometrie-Vorschau und Bewertungsassistent kommen mit dem Server
               (load "/home/markus/roam/hs-support/server/emacs/roam-server.el")
-              (with-eval-after-load 'org
-                (define-key org-mode-map (kbd "C-c g") #'roam-geometry-preview)
-                (define-key org-mode-map (kbd "C-c b") #'roam-eval-row)
-                (define-key org-mode-map (kbd "C-c t") #'roam-tex-export)
-                (define-key org-mode-map (kbd "C-c e") #'roam-eval-sheet))
+              ;; die Tasten (C-c g/b/e/t/h) liegen in roam-mode, siehe C-h m
               (lsp-register-client
                (make-lsp-client
                 :new-connection (lsp-stdio-connection
