@@ -5,8 +5,11 @@
   config = lib.mkIf config.profiles.latex {
     home.packages = with pkgs; [
       nerd-fonts.fira-mono
+      nerd-fonts.noto
+      noto-fonts
       noto-fonts-color-emoji
     ];
+    fonts.fontconfig.enable = true;
     programs.texlive = {
       enable = true;
       extraPackages = (tpkgs: {
