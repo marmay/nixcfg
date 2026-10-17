@@ -67,6 +67,10 @@ in
 	        url = "https://cdn.modrinth.com/data/9eGKb6K1/versions/S11m0QIb/voicechat-forge-1.20.1-2.6.22.jar";
                 sha512 = "I8izpZP+UGr42ODtwK+0U0l3fVzepB/8P6ma/C47m8d3C7mVH2dAF+pbPCPhEbDGAx69YYIMmgtRkeOZLZyHmA==";
               };
+	      CastleBlocks = pkgs.fetchurl {
+	        url = "https://cdn.modrinth.com/data/Npcn4hpS/versions/R7BxOQU7/castleblocks-1.0.12-forge-1.20.1.jar";
+                sha512 = "I8izpZP+UGr42ODtwK+0U0l3fVzepB/8P6ma/C47m8d3C7mVH2dAF+pbPCPhEbDGAx69YYIMmgtRkeOZLZyHmA==";
+              };
             });
           };
         };
