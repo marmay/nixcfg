@@ -3,6 +3,8 @@
   options.profiles.dev = lib.mkEnableOption "Development tasks";
 
   config = lib.mkIf config.profiles.dev {
+    profiles.agentSandbox.enable = lib.mkDefault true;
+
     programs = {
       fish.enable = true;
       htop.enable = true;
