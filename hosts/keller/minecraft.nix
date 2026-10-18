@@ -69,32 +69,12 @@ in
               };
 	      CastleBlocks = pkgs.fetchurl {
 	        url = "https://cdn.modrinth.com/data/Npcn4hpS/versions/R7BxOQU7/castleblocks-1.0.12-forge-1.20.1.jar";
-                sha512 = "I8izpZP+UGr42ODtwK+0U0l3fVzepB/8P6ma/C47m8d3C7mVH2dAF+pbPCPhEbDGAx69YYIMmgtRkeOZLZyHmA==";
+                sha512 = "L+lZt56IIgRK9tIeN+koSriVH5K6huFNSwZiyEOgdDqIS9xqCw0+rEbMoro0Byr+jH6BRa/zurE9lMONcwgKPg==";
               };
             });
           };
         };
       };
     };
-
-    # services.minecraft-server = {
-    #   enable = true;
-    #   eula = true;
-    #   openFirewall = true;
-    #   declarative = true;
-    #   serverProperties = {
-    #     server-port = 40000;
-    #     difficulty = 1;
-    #     gamemode = 0;
-    #     max-players = 4;
-    #     motd = "Mamaragach server!";
-    #     white-list = false;
-    #     enable-rcon = true;
-    #     "rcon.password" = "MMSPijvdW!";
-    #     online-mode = false;
-    #         spawn-protection = 0;
-    #   };
-    # };
-    # systemd.services.minecraft-server.wantedBy = lib.mkForce [];
   };
 }
