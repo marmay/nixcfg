@@ -1,0 +1,94 @@
+#+title: agent-project
+
+One tool for running AI coding agents against my files without handing
+them my repositories: a projected working copy, a bubblewrap sandbox around
+it, and a patch round trip back. Nix module =profiles.agentSandbox=
+(default.nix), script agent-project.sh.
+
+* Projection
+
+The agent gets ~/agent/NAME/work, a throwaway git repository that contains
+only the parts of my repositories listed in ~/agent/NAME/manifest. Its
+branch =snapshot= holds successive projections, branch =main= is the
+agent's. Nothing of my history is in that repository.
+
+* Sandbox
+
+=agent-project run NAME= starts the agent in bubblewrap with fresh PID,
+IPC, UTS and cgroup namespaces, hostname =sandbox=, an empty home, and:
+
+- =/nix= and =/run/current-system= read-only, so every program of the
+  system works and nix reaches its daemon;
+- an allowlist of =/etc= entries (=etcEntries=), bound one by one through
+  their symlinks so =/etc/static= stays hidden; NixOS keeps wireless and
+  VPN secrets and host keys next to the harmless files there;
+- the agent's own state read-write (=agents.<name>.state=, e.g. ~/.claude
+  and ~/.claude.json for Claude Code, ~/.vibe for Vibe), shared state
+  (=readWrite=, the nix evaluation cache) and read-only configuration
+  (=readOnly=: nix profile and config, git config, shell rc files);
+- the work tree and the outbox read-write, nothing else of my home;
+- a cleared environment with HOME, PATH, certificate variables,
+  =AGENT_SANDBOX=1=, =AGENT_PROJECT=NAME= and the pass-through list
+  (=passEnv=: TERM, LANG, EDITOR, NIX_*);
+- the network, because the agent needs its API; =--no-net= removes it.
+  No SSH agent: there are no remotes to reach from a projection.
+
+=/run/agent-sandbox= lists the mounts in force; the contract is that
+whatever is listed may be read and sent to the model. =--agent AGENT=
+picks the agent (=defaultAgent= otherwise), =-- COMMAND= replaces its
+command but keeps its state mounts, e.g. =run NAME --agent bash= to look
+around, =-v= prints the mounts.
+
+* Round trip
+
+1. =agent-project new NAME= writes the default manifest: =roam= and
+   =devel/hs/competences-lite= mapped, =roam/klassen=, =roam/daily= and
+   =roam/besprechungen= excluded, the competences-lite dev shell warmed.
+   Edit as needed (=map=, =file=, =exclude=, =ignore=, =warm= lines; the
+   template explains them). =exclude= takes a work-tree path and is applied
+   by the script itself, since rsync ignores filter rules for file lists.
+2. =agent-project project NAME= builds the projection. For a mapped
+   directory inside a git repository only tracked and untracked-unignored
+   files are copied; =file= entries are copied through an optional filter
+   and are read-only for the agent. The result is committed on =snapshot=
+   with the host commit ids in the message. Excluded paths never reach the
+   work repository, not even transiently: the file list is filtered before
+   anything is copied, and the copy goes to =stage/=, which is not mounted.
+   Re-projecting while the agent runs is safe; only refs move, the agent
+   rebases when it chooses (the one exception is a fast-forward of an idle,
+   clean work tree). Tightening a manifest later does not purge older
+   snapshots: delete =work/= and project again.
+3. =agent-project run NAME= starts the agent in the sandbox on the work
+   tree.
+4. The agent commits on =main= and runs =agent-project submit -m "..."=.
+   The commits since the last submission land in =outbox/NNN/= as
+   =git format-patch= output with a =message= and a =meta= file, plus a
+   marker =NNN.ready=. Changes to read-only files are refused, changes
+   outside the maps are dropped with a warning. A submission against a
+   stale snapshot is refused until the agent has synced.
+5. =agent-project watch NAME= notifies me (notify-send and terminal;
+   =-e CMD= runs CMD with the submission directory).
+6. =agent-project apply NAME [NNN]= replays the commits, one by one, into
+   a worktree =review/<repo>= of each host repository on branch
+   =agent/NAME=, keeping the agent's messages and authorship. It uses
+   =git apply --3way=, which works because verbatim files have the same
+   blobs in my repository. On a conflict it stops; I resolve and commit in
+   the worktree and run =apply --continue=.
+7. I review the branch with magit, merge what I want, then
+   =agent-project project NAME= again. The agent runs =agent-project sync=,
+   which rebases its unsubmitted commits onto the new snapshot; applied
+   commits become empty and vanish, edited ones conflict on the agent's
+   side.
+
+* Notes
+
+- =agent-project status NAME= on the host, =agent-project status= inside
+  the work tree.
+- =AGENT_PROJECTS_DIR= (default ~/agent) holds the projects;
+  =AGENT_GIT_NAME= / =AGENT_GIT_EMAIL= set the agent's commit identity
+  when a work repository is created.
+- Build output is ignored through =work/.git/info/exclude=, fed by the
+  default list plus =ignore= lines; it never shows up in patches.
+- Claude Code keys its per-project state and memory on the work tree path,
+  so a projection starts with fresh memory unless the memory directory is
+  copied over.
