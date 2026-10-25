@@ -507,11 +507,7 @@
               (setq read-process-output-max (* 1024 1024))
               (setq gc-cons-threshold 100000000)
               (add-to-list 'lsp-language-id-configuration '(org-mode . "org"))
-              ;; Geometrie-Vorschau und Bewertungsassistent kommen mit dem Server
-              (load "/home/markus/roam/hs-support/server/emacs/roam-server.el")
-              ;; Klassendateien per C-c u an die competences-lite-Instanzen, Abgaben zurück
-              (setq roam-sync-target "markus@s.bghorn.ac.at:/var/lib/competences-lite/")
-              ;; die Tasten (C-c g/b/e/t/h) liegen in roam-mode, siehe C-h m
+              ;; roam-server.el ist schon geladen (siehe unten); die Tasten (C-c g/b/e/r/t/p/u) liegen in roam-mode, siehe C-h m
               (lsp-register-client
                (make-lsp-client
                 :new-connection (lsp-stdio-connection
@@ -523,6 +519,17 @@
                 :server-id 'roam
                 :priority 1))
         )
+        ;; Emacs-Seite des roam-servers: Geometrie-Vorschau, Bewertungsassistent, Druck,
+        ;; Veröffentlichen (roam-mode in org-Puffern unter ~/roam) und die Abfragen auf C-c q
+        ;; (roam-global-mode, aus jedem Puffer, mit aktiver Klasse/Fach/Kapitel; C-c q k wählt).
+        ;; Beim Start geladen, damit C-c q ohne roam-Puffer geht; lsp-mode kommt erst mit dem
+        ;; ersten org-Puffer unter ~/roam.
+        (load "/home/markus/roam/hs-support/server/emacs/roam-server.el")
+        ;; Klassendateien per C-c u an die competences-lite-Instanzen, Abgaben zurück
+        (setq roam-sync-target "markus@s.bghorn.ac.at:/var/lib/competences-lite/")
+        (roam-global-mode 1)
+        ;; aktive Klasse, Fach und Kapitel (roam-klasse, roam-fach, roam-kapitel-alist) über Neustarts hinweg
+        (savehist-mode 1)
         (use-package lsp-ui
           :hook (lsp-mode . lsp-ui-mode)
           :commands lsp-ui-mode
