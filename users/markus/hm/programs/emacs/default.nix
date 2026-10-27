@@ -19,6 +19,7 @@
       package = pkgs.emacs;
 
       extraPackages = epkgs: [
+        epkgs.agent-shell
         epkgs.bind-key
         epkgs.company
         epkgs.epresent
@@ -37,19 +38,29 @@
         epkgs.org
         epkgs.org-roam
         epkgs.org-roam-ui
-	epkgs.pdf-tools
+        epkgs.pdf-tools
         epkgs.quelpa
         epkgs.quelpa-use-package
-	epkgs.tempel
+        epkgs.tempel
         epkgs.treemacs
         epkgs.treemacs-evil
         epkgs.use-package
-	epkgs.citar
-	epkgs.citar-org-roam
-	(epkgs.callPackage ./minuet-ai.el.nix {})
+        epkgs.citar
+        epkgs.citar-org-roam
+        (epkgs.callPackage ./minuet-ai.el.nix {})
       ];
       extraConfig = ''
-        (setq inhibit-startup-message 1)
+        ;; Emacs loads this file (default.el) with `inhibit-startup-screen'
+        ;; let-bound to nil, so a plain setq here is discarded; set it once
+        ;; init is over, before the startup screen is decided.
+        (add-hook 'after-init-hook (lambda () (setq inhibit-startup-screen t)))
+
+        ;; Customize writes to this file instead of creating ~/.emacs; keep it
+        ;; empty and put anything that should stay into this Nix file.
+        (setq custom-file (locate-user-emacs-file "custom.el"))
+        (load custom-file 'noerror 'nomessage)
+
+        (load-theme 'leuven t)
 
         (scroll-bar-mode -1)
         (tool-bar-mode -1)
@@ -64,6 +75,15 @@
           :ensure t
           :config
             (add-to-list 'same-window-buffer-names "*Personal Keybindings*"))
+        (use-package agent-shell
+          :ensure t
+          :config
+            (setq agent-shell-mistral-authentication
+                  (agent-shell-mistral-make-authentication
+                   :api-key (lambda ()
+                              (string-trim
+                               (shell-command-to-string "source ~/.vibe/.env; echo $MISTRAL_API_KEY")))))
+          )
         (use-package quelpa
           :ensure t
           :config
@@ -72,11 +92,12 @@
           :ensure t)
         (use-package pdf-tools
           :ensure t
-	  :after evil-collection
+          :after evil-collection
           :magic ("%PDF" . pdf-view-mode)
-	  :config
+          :config
             (pdf-tools-install)
             (setq pdf-view-display-size 'fit-page)
+            (setq pdf-misc-print-program-executable "/run/current-system/sw/bin/lpr")
             (add-hook 'pdf-view-mode-hook (lambda () (auto-revert-mode 1)))
             ;; Ensure Evil window management keybindings work in pdf-view-mode
             (with-eval-after-load 'evil
@@ -89,6 +110,7 @@
                 (kbd "C-w w") #'evil-window-next
                 (kbd "C-w o") #'delete-other-windows)))
         (use-package helm
+          :custom (helm-minibuffer-history-key "M-p")
           :bind  ("M-x" . helm-M-x)
                  ("M-y" . helm-show-kill-ring)
                  ("C-x b" . helm-mini))
@@ -100,7 +122,9 @@
           :config
             ;; flycheck's org-lint checker crashes with org 9.8 (wrong-type-argument);
             ;; roam buffers get their diagnostics through flymake anyway.
-            (add-to-list 'flycheck-disabled-checkers 'org-lint)
+            ;; The variable is automatically buffer-local, so add-to-list would
+            ;; only touch the buffer current at init: set the default instead.
+            (setq-default flycheck-disabled-checkers '(org-lint))
             (add-to-list 'display-buffer-alist
              `(,(rx bos "*Flycheck errors*" eos)
               (display-buffer-reuse-window
@@ -130,16 +154,18 @@
             (setq org-id-link-to-org-use-id t)
             (progn
               (load-library "find-lisp")
-              (setq org-agenda-files
-                 (find-lisp-find-files "/home/markus/org" "\.org$"))
+              ;; ~/org is not there in the agent sandbox (agent-project run --x11 -- emacs)
+              (when (file-directory-p "/home/markus/org")
+                (setq org-agenda-files
+                   (find-lisp-find-files "/home/markus/org" "\.org$")))
               (setq org-agenda-skip-deadline-prewarning-if-scheduled t)
               (setq org-agenda-skip-function '(org-agenda-skip-entry-if 'todo '("GEPLANT" "GEHALTEN" "DONE")))
-	      (setq org-enforce-todo-dependencies t)
-	      (setq org-agenda-dim-blocked-tasks t)
+              (setq org-enforce-todo-dependencies t)
+              (setq org-agenda-dim-blocked-tasks t)
               (setq org-agenda-custom-commands
                     `(;; match those tagged with :inbox:, are not scheduled, are not DONE.
                       ("ii" "unscheduled tasks" tags "-SCHEDULED={.+}-DEADLINE={.+}/!+TODO|+STARTED|+WAITING")))
-	    )
+            )
             (org-babel-do-load-languages
              'org-babel-load-languages
              '((haskell . t) (shell . t) (emacs-lisp . t)))
@@ -164,7 +190,7 @@
           )
         (use-package org-roam
           :ensure t
-	  :demand t
+          :demand t
           :custom
           (org-roam-directory (file-truename "~/roam/"))
           :bind (("C-c n l" . org-roam-buffer-toggle)
@@ -449,8 +475,8 @@
                   org-roam-ui-open-on-start t))
         (use-package citar
           :custom
-	    (citar-bibliography '("~/roam/references.bib"))
-	    (citar-library-paths '("~/roam/library/")))
+            (citar-bibliography '("~/roam/references.bib"))
+            (citar-library-paths '("~/roam/library/")))
         (use-package citar-org-roam
           :after (citar org-roam)
           :config
@@ -459,7 +485,7 @@
         (use-package evil-org
           :ensure t
           :after org
-	  :after evil-collection
+          :after evil-collection
           :hook (org-mode . evil-org-mode)
           :config
             (require 'evil-org-agenda)
@@ -488,8 +514,8 @@
               (when (and buffer-file-name
                          (string-prefix-p (expand-file-name "~/roam/") buffer-file-name))
                 (setq-local
-		    trusted-content :all
-		    lsp-diagnostics-provider :flymake
+                    trusted-content :all
+                    lsp-diagnostics-provider :flymake
                     lsp-ui-sideline-show-hover nil
                     lsp-ui-doc-show-with-cursor nil
                     lsp-lens-enable nil
@@ -501,7 +527,7 @@
           :init (setq lsp-keymap-prefix "C-c l")
           :hook (haskell-mode . lsp-deferred)
                 (haskell-literate-mode . lsp-deferred)
-		(org-mode . markus/roam-lsp-maybe)
+                (org-mode . markus/roam-lsp-maybe)
           :commands (lsp lsp-deferred)
           :config
               (setq read-process-output-max (* 1024 1024))
@@ -541,7 +567,7 @@
             (setq lsp-ui-sideline-show-diagnostics t))
         (use-package lsp-haskell
           :config
-	    (setf lsp-haskell-plugin-stan-global-on nil)
+            (setf lsp-haskell-plugin-stan-global-on nil)
             (setf lsp-haskell-formatting-provider "fourmolu")
             (setf lsp-haskell-server-path "haskell-language-server"))
         (use-package fira-code-mode
@@ -581,7 +607,7 @@
 
         (use-package treemacs-evil
           :ensure t
-	  :after evil-collection)
+          :after evil-collection)
         (use-package treemacs
           :ensure t
           :defer t
@@ -685,7 +711,7 @@
 
           ;; example how to map a command in normal mode (called 'normal state' in evil)
           (define-key evil-normal-state-map (kbd ", w") 'evil-window-vsplit))
-	(use-package evil-collection
+        (use-package evil-collection
           :ensure t
           :after evil
           :config

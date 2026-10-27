@@ -23,30 +23,47 @@ IPC, UTS and cgroup namespaces, hostname =sandbox=, an empty home, and:
   their symlinks so =/etc/static= stays hidden; NixOS keeps wireless and
   VPN secrets and host keys next to the harmless files there;
 - the agent's own state read-write (=agents.<name>.state=, e.g. ~/.claude
-  and ~/.claude.json for Claude Code, ~/.vibe for Vibe), shared state
-  (=readWrite=, the nix evaluation cache) and read-only configuration
-  (=readOnly=: nix profile and config, git config, shell rc files);
+  and ~/.claude.json for Claude Code, ~/.vibe for Vibe) and its packages
+  first on PATH (=agents.<name>.packages=: claude-code, mistral-vibe; so
+  an agent-shell inside Emacs finds =vibe-acp= without a host install),
+  shared state
+  (=readWrite=: the nix evaluation cache, cabal's hackage index and
+  package store, so Haskell builds work without network) and read-only
+  configuration (=readOnly=: nix profile and config, git, cabal, shell
+  rc files, the profile's fontconfig);
 - the work tree and the outbox read-write, nothing else of my home;
+- the manifest's =mount= lines: parts of the work tree bound a second
+  time where my tools expect them, =mount roam roam= gives ~/roam, so the
+  Emacs config (org-roam-directory, roam-server, citar) fits unchanged;
+  same files, same inode, git in the work tree sees every change;
 - a cleared environment with HOME, PATH, certificate variables,
-  =AGENT_SANDBOX=1=, =AGENT_PROJECT=NAME= and the pass-through list
+  =AGENT_SANDBOX=1=, =AGENT_PROJECT=NAME=, fixed values (=env=, e.g.
+  LIBRARY_PATH for linking against zlib) and the pass-through list
   (=passEnv=: TERM, LANG, EDITOR, NIX_*);
 - the network, because the agent needs its API; =--no-net= removes it.
-  No SSH agent: there are no remotes to reach from a projection.
+  No SSH agent: there are no remotes to reach from a projection;
+- with =--x11= the X socket and cookie, DISPLAY and XAUTHORITY, for an
+  Emacs with agent-shell inside: =run NAME --agent vibe --x11 -- emacs=.
+  X11 has no client isolation (keystrokes, clipboard, XTEST), so this
+  keeps the contract against accidental reading, not a hostile agent.
 
-=/run/agent-sandbox= lists the mounts in force; the contract is that
-whatever is listed may be read and sent to the model. =--agent AGENT=
-picks the agent (=defaultAgent= otherwise), =-- COMMAND= replaces its
-command but keeps its state mounts, e.g. =run NAME --agent bash= to look
-around, =-v= prints the mounts.
+=/run/agent-sandbox= lists the mounts in force (a copy stays in
+=state/sandbox=); the contract is that whatever is listed may be read and
+sent to the model. =--agent AGENT= picks the agent (=defaultAgent=
+otherwise), =-- COMMAND= replaces its command but keeps its state mounts,
+e.g. =run NAME --agent bash= to look around, =-v= prints the mounts.
 
 * Round trip
 
-1. =agent-project new NAME= writes the default manifest: =roam= and
-   =devel/hs/competences-lite= mapped, =roam/klassen=, =roam/daily= and
-   =roam/besprechungen= excluded, the competences-lite dev shell warmed.
-   Edit as needed (=map=, =file=, =exclude=, =ignore=, =warm= lines; the
-   template explains them). =exclude= takes a work-tree path and is applied
-   by the script itself, since rsync ignores filter rules for file lists.
+1. =agent-project new NAME= writes the default manifest: =roam=,
+   =devel/hs/competences-lite= and =devel/hs/competences/markdown= mapped,
+   =roam/klassen=, =roam/daily= and =roam/besprechungen= excluded, the
+   competences-lite dev shell warmed, =roam= mounted at ~/roam and the
+   markdown package at its host path (hs-support's cabal.project names it
+   absolutely), roam-server built. Edit as needed (=map=, =file=,
+   =exclude=, =ignore=, =warm=, =mount=, =build= lines; the template
+   explains them). =exclude= takes a work-tree path and is applied by the
+   script itself, since rsync ignores filter rules for file lists.
 2. =agent-project project NAME= builds the projection. For a mapped
    directory inside a git repository only tracked and untracked-unignored
    files are copied; =file= entries are copied through an optional filter
@@ -57,7 +74,12 @@ around, =-v= prints the mounts.
    Re-projecting while the agent runs is safe; only refs move, the agent
    rebases when it chooses (the one exception is a fast-forward of an idle,
    clean work tree). Tightening a manifest later does not purge older
-   snapshots: delete =work/= and project again.
+   snapshots: delete =work/= and project again. =build= lines run last,
+   inside the same sandbox the agent gets (no agent state, network on), on
+   the work tree as the agent has it: the output (ignored, so never in a
+   patch) is what the agent can reproduce with the same command, and what
+   the sandboxed Emacs finds under ~/roam. They run on an unchanged
+   projection too; cabal's no-op build is cheap.
 3. =agent-project run NAME= starts the agent in the sandbox on the work
    tree.
 4. The agent commits on =main= and runs =agent-project submit -m "..."=.

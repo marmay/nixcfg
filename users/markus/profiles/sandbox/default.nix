@@ -19,7 +19,11 @@ let
   agentArgs = lib.concatStringsSep "\n" (lib.mapAttrsToList (name: a: ''
     SB_AGENT_CMD[${lib.escapeShellArg name}]=${lib.escapeShellArg a.command}
     SB_AGENT_STATE[${lib.escapeShellArg name}]=${lib.escapeShellArg (lib.concatStringsSep " " a.state)}
+    SB_AGENT_PATH[${lib.escapeShellArg name}]=${lib.escapeShellArg (lib.makeBinPath a.packages)}
   '') cfg.agents);
+  envArgs = lib.concatStringsSep "\n" (lib.mapAttrsToList (name: value: ''
+    SB_ENV[${lib.escapeShellArg name}]=${lib.escapeShellArg value}
+  '') cfg.env);
   project = pkgs.writeShellApplication {
     name = "agent-project";
     runtimeInputs = [
@@ -34,8 +38,9 @@ let
       SB_ETC=(${listArg cfg.etcEntries})
       SB_PASSENV=(${listArg cfg.passEnv})
       SB_DEFAULT_AGENT=${lib.escapeShellArg cfg.defaultAgent}
-      declare -A SB_AGENT_CMD=() SB_AGENT_STATE=()
+      declare -A SB_AGENT_CMD=() SB_AGENT_STATE=() SB_AGENT_PATH=() SB_ENV=()
       ${agentArgs}
+      ${envArgs}
     '' + builtins.readFile ./agent-project.sh;
   };
 in
@@ -54,13 +59,18 @@ in
             default = [ ];
             description = "This agent's state (absolute or relative to home), mounted read-write. Missing paths are skipped.";
           };
+          packages = lib.mkOption {
+            type = lib.types.listOf lib.types.package;
+            default = [ ];
+            description = "Put on the sandbox PATH for this agent, so the agent (and e.g. agent-shell in an Emacs inside) finds it without a host install.";
+          };
         };
       });
       description = "Agents that can be run; `agent-project run NAME --agent AGENT`.";
       default = {
-        claude = { command = "claude"; state = [ ".claude" ".claude.json" ]; };  # settings, login, memory, sessions
-        vibe = { command = "vibe"; state = [ ".vibe" ]; };
-        bash = { command = "bash"; };                                            # look around
+        claude = { command = "claude"; state = [ ".claude" ".claude.json" ]; packages = [ pkgs.claude-code ]; };  # settings, login, memory, sessions
+        vibe = { command = "vibe"; state = [ ".vibe" ]; packages = [ pkgs.mistral-vibe ]; };                  # vibe, vibe-acp
+        bash = { command = "bash"; };                                                                          # look around
       };
     };
     defaultAgent = lib.mkOption {
@@ -71,15 +81,24 @@ in
     readWrite = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = "Shared state mounted read-write for every agent. Missing paths are skipped.";
-      default = [ ".cache/nix" ];   # flake evaluation cache, nothing secret
+      default = [
+        ".cache/nix"                          # flake evaluation cache, nothing secret
+        ".cache/cabal" ".local/state/cabal"   # hackage index and built packages: builds without network
+      ];
     };
     readOnly = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = "Paths mounted read-only. Missing ones are skipped.";
       default = [
         ".nix-profile" ".local/state/nix" ".config/nix" ".config/nixpkgs"   # nix + allowUnfree
-        ".config/git" ".bashrc" ".profile"
+        ".config/git" ".bashrc" ".profile" ".config/cabal"
+        ".config/fontconfig"                                                # the profile's fonts, for --x11
       ];
+    };
+    env = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "Environment variables set inside the sandbox (fixed values, unlike passEnv).";
     };
     etcEntries = lib.mkOption {
       type = lib.types.listOf lib.types.str;

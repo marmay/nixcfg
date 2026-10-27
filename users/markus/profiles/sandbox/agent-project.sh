@@ -6,6 +6,8 @@ if [ -z "${SB_CONFIGURED:-}" ]; then
   SB_DEFAULT_AGENT=claude
   declare -A SB_AGENT_CMD=()
   declare -A SB_AGENT_STATE=()
+  declare -A SB_AGENT_PATH=()
+  declare -A SB_ENV=()
 fi
 # agent-project: projected working copies for sandboxed AI agents.
 #
@@ -38,7 +40,7 @@ usage: agent-project COMMAND [ARGS]
 Host side:
   new NAME                     create $AGENT_PROJECTS_DIR/NAME with a template manifest
   project NAME                 (re)build the projection: new commit on branch snapshot
-  run NAME [--agent A] [-- COMMAND...]  start the agent in a sandbox on the work tree
+  run NAME [--agent A] [--x11] [-- COMMAND...]  start the agent in a sandbox on the work tree
   watch NAME [-e COMMAND]      wait for submissions; notify, run COMMAND DIR for each
   show NAME [ID]               print a submission (default: the newest)
   apply NAME [ID] [--continue] apply submission ID to branch agent/NAME of each host repo
@@ -56,7 +58,7 @@ Layout of $AGENT_PROJECTS_DIR/NAME:
   outbox/    submissions ID/ (patches, message, meta) and ID.ready markers
   stage/     host side: the projected files before they are committed
   review/    host side: worktrees of the host repos on branch agent/NAME
-  state/     host side: bookkeeping (applied commits)
+  state/     host side: bookkeeping (applied commits, the sandbox contract)
 EOF
 }
 
@@ -81,12 +83,12 @@ proj_dir() {
 # ---------------------------------------------------------------- manifest
 
 MAP_HOST=(); MAP_DEST=(); FILE_HOST=(); FILE_DEST=(); FILE_FILTER=()
-EXCLUDES=(); IGNORES=(); WARM=()
+EXCLUDES=(); IGNORES=(); WARM=(); MOUNT_DEST=(); MOUNT_PATH=(); BUILD_DEST=(); BUILD_CMD=()
 
 read_manifest() {
   local file=$1 line kind a b rest n=0 i j
   MAP_HOST=(); MAP_DEST=(); FILE_HOST=(); FILE_DEST=(); FILE_FILTER=()
-  EXCLUDES=(); IGNORES=(); WARM=()
+  EXCLUDES=(); IGNORES=(); WARM=(); MOUNT_DEST=(); MOUNT_PATH=(); BUILD_DEST=(); BUILD_CMD=()
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     line=${line%%#*}
@@ -103,11 +105,21 @@ read_manifest() {
       exclude) [ -n "$a" ] || die "manifest line $n: exclude PATH"; EXCLUDES+=("${a%/}") ;;
       ignore) [ -n "$a" ] || die "manifest line $n: ignore PATTERN"; IGNORES+=("$a") ;;
       warm) [ -n "$a" ] || die "manifest line $n: warm DEST"; WARM+=("${a%/}") ;;
+      mount)
+        [ -n "$b" ] || die "manifest line $n: mount DEST PATH"
+        b=$(abs "$b")
+        case $b/ in
+          "$HOME"/|"$AGENT_PROJECTS_DIR"/*|"$HOME"/.*) die "manifest line $n: mount: refusing to mount at $b" ;;
+        esac
+        MOUNT_DEST+=("${a%/}"); MOUNT_PATH+=("$b") ;;
+      build)
+        [ -n "$b" ] || die "manifest line $n: build DEST COMMAND"
+        BUILD_DEST+=("${a%/}"); BUILD_CMD+=("$b${rest:+ $rest}") ;;
       *) die "manifest line $n: unknown directive '$kind'" ;;
     esac
   done <"$file"
   [ ${#MAP_DEST[@]} -gt 0 ] || die "manifest has no map line"
-  for d in "${MAP_DEST[@]}" "${FILE_DEST[@]}"; do
+  for d in "${MAP_DEST[@]}" "${FILE_DEST[@]}" "${MOUNT_DEST[@]}" "${BUILD_DEST[@]}"; do
     case $d in
       ''|.|/*|.agent|.agent/*|..|../*|*/..|*/../*) die "manifest: bad destination '$d'" ;;
     esac
@@ -170,13 +182,22 @@ cmd_new() {
 #   ignore PATTERN           Extra git ignore pattern for the agent's work tree (build output).
 #   warm DEST                Run 'nix develop' on the projected flake at work/DEST, so the
 #                            sandbox finds the dev shell in the store without network.
+#   mount DEST PATH          Also mount work/DEST at PATH (absolute or relative to ~) inside
+#                            the sandbox, for tools that expect my layout (Emacs: ~/roam).
+#   build DEST COMMAND       Run the shell COMMAND in work/DEST inside the sandbox after each
+#                            projection: build output lands where the agent (and Emacs) use
+#                            it, and the agent can repeat the build itself.
 #
 map roam roam
 map devel/hs/competences-lite competences-lite
+map devel/hs/competences/markdown competences-markdown
 exclude roam/klassen
 exclude roam/daily
 exclude roam/besprechungen
 warm competences-lite
+mount roam roam
+mount competences-markdown devel/hs/competences/markdown  # hs-support/cabal.project names it by this path
+build roam/hs-support cabal build exe:roam-server
 # file roam/klassen/2627_4a/eval/2026-10-23-M.org fixtures/eval.org sed -E 's/Mustermann/Name/'
 EOF
   echo "$dir/manifest"
@@ -260,36 +281,47 @@ cmd_project() {
   rm -f "$STATE/index"
   sgit add -A -- .
   tree=$(sgit write-tree)
-  if [ -n "$parent" ]; then
-    if [ "$tree" = "$(git -C "$WORK" rev-parse "$parent^{tree}")" ]; then
-      note "projection unchanged (snapshot $((n - 1)))"
-      return 0
-    fi
-  fi
-  # The snapshot number goes into the tree, so write it before the final tree.
-  printf 'snapshot %s\n%s\n%s' "$n" "$(date -Iseconds)" "$heads" >"$STAGE/.agent/snapshot"
-  sgit add -A -- .agent
-  tree=$(sgit write-tree)
-  commit=$(printf 'snapshot %s\n\n%s' "$n" "$heads" | sgit commit-tree "$tree" ${parent:+-p "$parent"})
-  git -C "$WORK" update-ref refs/heads/snapshot "$commit"
-  git -C "$WORK" tag "snapshot/$n" "$commit"
-  rm -f "$STATE/index"
-
-  if ! git -C "$WORK" rev-parse -q --verify refs/heads/main >/dev/null; then
-    git -C "$WORK" checkout -q -b main snapshot
-    note "snapshot $n: work tree created"
-  elif [ -z "$(git -C "$WORK" status --porcelain)" ] \
-       && [ "$(git -C "$WORK" rev-parse main)" = "$parent" ]; then
-    git -C "$WORK" merge -q --ff-only snapshot
-    note "snapshot $n: work tree fast-forwarded (agent had nothing pending)"
+  if [ -n "$parent" ] && [ "$tree" = "$(git -C "$WORK" rev-parse "$parent^{tree}")" ]; then
+    note "projection unchanged (snapshot $((n - 1)))"
   else
-    note "snapshot $n: the agent has pending work, it rebases with: agent-project sync"
+    # The snapshot number goes into the tree, so write it before the final tree.
+    printf 'snapshot %s\n%s\n%s' "$n" "$(date -Iseconds)" "$heads" >"$STAGE/.agent/snapshot"
+    sgit add -A -- .agent
+    tree=$(sgit write-tree)
+    commit=$(printf 'snapshot %s\n\n%s' "$n" "$heads" | sgit commit-tree "$tree" ${parent:+-p "$parent"})
+    git -C "$WORK" update-ref refs/heads/snapshot "$commit"
+    git -C "$WORK" tag "snapshot/$n" "$commit"
+    rm -f "$STATE/index"
+
+    if ! git -C "$WORK" rev-parse -q --verify refs/heads/main >/dev/null; then
+      git -C "$WORK" checkout -q -b main snapshot
+      note "snapshot $n: work tree created"
+    elif [ -z "$(git -C "$WORK" status --porcelain)" ] \
+         && [ "$(git -C "$WORK" rev-parse main)" = "$parent" ]; then
+      git -C "$WORK" merge -q --ff-only snapshot
+      note "snapshot $n: work tree fast-forwarded (agent had nothing pending)"
+    else
+      note "snapshot $n: the agent has pending work, it rebases with: agent-project sync"
+    fi
   fi
 
   for t in "${WARM[@]}"; do
     note "warming dev shell of $t"
     nix develop "path:$STAGE/$t" --command true || note "warming $t failed, the sandbox may need network for its dev shell"
   done
+
+  # Builds run in the same sandbox as the agent (no agent state, network on),
+  # on the work tree as the agent has it, so the output is exactly what it
+  # can reproduce. A failure is reported after all builds ran.
+  local failed=''
+  for i in "${!BUILD_DEST[@]}"; do
+    [ -d "$WORK/${BUILD_DEST[$i]}" ] || { note "build: no work/${BUILD_DEST[$i]}"; failed=1; continue; }
+    note "building ${BUILD_DEST[$i]}: ${BUILD_CMD[$i]}"
+    sandbox_args "$name" "$dir" '' 1 0
+    bwrap "${SB_ARGS[@]}" --chdir "$WORK/${BUILD_DEST[$i]}" \
+      -- /run/current-system/sw/bin/bash -c "${BUILD_CMD[$i]}" || failed=1
+  done
+  [ -z "$failed" ] || die "a build failed (see above); fix and run: agent-project project $name"
 }
 
 write_agent_readme() {
@@ -310,6 +342,8 @@ states, branch 'main' is yours. There is no remote and nothing to push to.
   submission time, with a warning.
 - Files listed in .agent/readonly are sanitised copies: read them, never change them.
 - Build output is ignored through .git/info/exclude.
+- /run/agent-sandbox lists the mounts; some parts of this tree are also mounted
+  where Markus's tools expect them (e.g. ~/roam), they are the same files.
 EOF
 }
 
@@ -317,27 +351,126 @@ EOF
 #
 # The sandbox: bubblewrap with fresh namespaces, an empty home, /nix and
 # /run/current-system read-only, an allowlist of /etc, the agent's state,
-# the work tree and the outbox. The network stays shared (the agent needs
-# its API) unless --no-net. No SSH agent: there are no remotes to reach.
+# the work tree and the outbox, plus the manifest's mounts (parts of the
+# work tree at the place my tools expect them). The network stays shared
+# (the agent needs its API) unless --no-net. No SSH agent: there are no
+# remotes to reach. --x11 adds the display, for an Emacs inside; note that
+# X11 has no client isolation, so this is for the contract, not against
+# a hostile agent.
 
+# sandbox_args NAME DIR AGENT NET X11: the bwrap arguments into SB_ARGS, the
+# mount list into SB_MOUNTED, the contract into DIR/state/sandbox. AGENT may
+# be empty (no state mounts).
+SB_ARGS=(); SB_MOUNTED=()
+sandbox_args() {
+  local name=$1 dir=$2 agent=$3 net=$4 x11=$5
+  SB_ARGS=(
+    --die-with-parent
+    --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try
+    --hostname sandbox
+    --proc /proc --dev /dev
+    --tmpfs /tmp --tmpfs /run --tmpfs "$HOME"
+    --dir "$XDG_RUNTIME_DIR"
+    --ro-bind /nix /nix
+    --ro-bind /run/current-system /run/current-system
+  )
+  [ "$net" = 1 ] || SB_ARGS+=(--unshare-net)
+  if [ -e /run/opengl-driver ]; then SB_ARGS+=(--ro-bind /run/opengl-driver /run/opengl-driver); fi
+
+  # /etc is an allowlist: NixOS keeps secrets next to harmless files there.
+  # Entries are bound through their symlinks so /etc/static stays hidden.
+  bind_etc() {
+    local p=$1 c
+    [ -e "$p" ] || return 0
+    if [ -L "$p" ] || [ ! -d "$p" ]; then
+      SB_ARGS+=(--ro-bind "$(readlink -f "$p")" "$p")
+    else
+      for c in "$p"/* "$p"/.[!.]*; do
+        if [ -e "$c" ]; then bind_etc "$c"; fi
+      done
+    fi
+  }
+  local e; for e in "${SB_ETC[@]}"; do bind_etc "/etc/$e"; done
+
+  SB_MOUNTED=()
+  local p i
+  for p in "${SB_RO[@]}"; do
+    p=$(abs "$p"); [ -e "$p" ] || continue
+    SB_ARGS+=(--ro-bind "$(readlink -f "$p")" "$p"); SB_MOUNTED+=("ro $p")
+  done
+  local state=()
+  # shellcheck disable=SC2206
+  [ -z "$agent" ] || state=(${SB_AGENT_STATE[$agent]:-})
+  for p in "${SB_RW[@]}" "${state[@]}" "$dir/work" "$dir/outbox"; do
+    p=$(abs "$p"); [ -e "$p" ] || continue
+    SB_ARGS+=(--bind "$(readlink -f "$p")" "$p"); SB_MOUNTED+=("rw $p")
+  done
+  for i in "${!MOUNT_DEST[@]}"; do
+    p=$dir/work/${MOUNT_DEST[$i]}
+    [ -e "$p" ] || die "mount: no work/${MOUNT_DEST[$i]} (projected? mapped?)"
+    SB_ARGS+=(--bind "$p" "${MOUNT_PATH[$i]}"); SB_MOUNTED+=("rw ${MOUNT_PATH[$i]} = work/${MOUNT_DEST[$i]}")
+  done
+
+  # Environment: nothing leaks in but what is listed. The agent's own
+  # packages come first on PATH.
+  local path="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin"
+  [ -z "$agent" ] || [ -z "${SB_AGENT_PATH[$agent]:-}" ] || path="${SB_AGENT_PATH[$agent]}:$path"
+  SB_ARGS+=(--clearenv
+    --setenv HOME "$HOME" --setenv USER "$USER" --setenv LOGNAME "$USER"
+    --setenv SHELL /run/current-system/sw/bin/bash
+    --setenv XDG_RUNTIME_DIR "$XDG_RUNTIME_DIR"
+    --setenv PATH "$path"
+    --setenv XDG_DATA_DIRS "/etc/profiles/per-user/$USER/share:/run/current-system/sw/share"
+    --setenv NIX_SSL_CERT_FILE /etc/ssl/certs/ca-bundle.crt
+    --setenv SSL_CERT_FILE /etc/ssl/certs/ca-bundle.crt
+    --setenv AGENT_SANDBOX 1 --setenv AGENT_PROJECT "$name")
+  local v
+  for v in "${!SB_ENV[@]}"; do SB_ARGS+=(--setenv "$v" "${SB_ENV[$v]}"); done
+  for v in "${SB_PASSENV[@]}"; do
+    if [ -n "${!v:-}" ]; then SB_ARGS+=(--setenv "$v" "${!v}"); fi
+  done
+
+  # The display: the X socket and the cookie file. gdm's cookie carries a
+  # wildcard entry, so the sandbox hostname does not matter.
+  if [ "$x11" = 1 ]; then
+    local disp=${DISPLAY:-} num sock
+    case $disp in :*) ;; *) die "run --x11: DISPLAY must be a local display, is '$disp'" ;; esac
+    num=${disp#:}; num=${num%%.*}   # :0.0 -> 0
+    sock=/tmp/.X11-unix/X$num
+    [ -S "$sock" ] || die "run --x11: no X socket $sock"
+    SB_ARGS+=(--ro-bind "$sock" "$sock" --setenv DISPLAY "$disp" --setenv NO_AT_BRIDGE 1)
+    SB_MOUNTED+=("ro $sock (X11 display)")
+    if [ -n "${XAUTHORITY:-}" ] && [ -f "$XAUTHORITY" ]; then
+      SB_ARGS+=(--ro-bind "$XAUTHORITY" "$XAUTHORITY" --setenv XAUTHORITY "$XAUTHORITY")
+    fi
+  fi
+
+  # The contract, readable from inside: everything listed here may be read.
+  mkdir -p "$dir/state"
+  printf 'agent-project %s: the files visible in this sandbox may be read and shared with the model.\n%s\n' \
+    "$name" "$(printf '%s\n' "${SB_MOUNTED[@]}")" >"$dir/state/sandbox"
+  SB_ARGS+=(--ro-bind "$dir/state/sandbox" /run/agent-sandbox)
+}
 
 usage_run() {
   cat <<EOF
-usage: agent-project run NAME [--agent AGENT] [--no-net] [-v] [-- COMMAND...]
+usage: agent-project run NAME [--agent AGENT] [--no-net] [--x11] [-v] [-- COMMAND...]
 
 Starts AGENT (default $SB_DEFAULT_AGENT; configured: ${!SB_AGENT_CMD[*]}) in a
 sandbox on the work tree of project NAME. COMMAND replaces the agent's command
-but keeps its state mounts.
+but keeps its state mounts; --x11 gives the sandbox the display, e.g.
+  agent-project run NAME --agent vibe --x11 -- emacs
 EOF
 }
 
 cmd_run() {
   local name=${1:-} dir; dir=$(proj_dir "$name"); shift
-  local agent=$SB_DEFAULT_AGENT net=1 verbose=0
+  local agent=$SB_DEFAULT_AGENT net=1 x11=0 verbose=0
   while [ $# -gt 0 ]; do
     case $1 in
       --agent) agent=${2:-}; shift 2 ;;
       --no-net) net=0; shift ;;
+      --x11) x11=1; shift ;;
       -v) verbose=1; shift ;;
       -h|--help) usage_run; return 0 ;;
       --) shift; break ;;
@@ -349,76 +482,20 @@ cmd_run() {
   [ $# -gt 0 ] || set -- "${SB_AGENT_CMD[$agent]}"
   [ -d "$dir/work/.git" ] || die "no work tree yet: agent-project project $name"
   mkdir -p "$dir/outbox"
+  read_manifest "$dir/manifest"
 
   # Resolve the command outside, where PATH is complete; the store is
-  # visible inside, so an absolute store path always works there.
+  # visible inside, so an absolute store path always works there. A name
+  # not found here is left to the sandbox PATH (the agent's packages).
   local cmd=$1; shift
   if resolved=$(command -v "$cmd" 2>/dev/null); then cmd=$resolved; fi
 
-  local args=(
-    --die-with-parent
-    --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try
-    --hostname sandbox
-    --proc /proc --dev /dev
-    --tmpfs /tmp --tmpfs /run --tmpfs "$HOME"
-    --dir "$XDG_RUNTIME_DIR"
-    --ro-bind /nix /nix
-    --ro-bind /run/current-system /run/current-system
-  )
-  [ "$net" = 1 ] || args+=(--unshare-net)
-  if [ -e /run/opengl-driver ]; then args+=(--ro-bind /run/opengl-driver /run/opengl-driver); fi
-
-  # /etc is an allowlist: NixOS keeps secrets next to harmless files there.
-  # Entries are bound through their symlinks so /etc/static stays hidden.
-  bind_etc() {
-    local p=$1 c
-    [ -e "$p" ] || return 0
-    if [ -L "$p" ] || [ ! -d "$p" ]; then
-      args+=(--ro-bind "$(readlink -f "$p")" "$p")
-    else
-      for c in "$p"/* "$p"/.[!.]*; do
-        if [ -e "$c" ]; then bind_etc "$c"; fi
-      done
-    fi
-  }
-  local e; for e in "${SB_ETC[@]}"; do bind_etc "/etc/$e"; done
-
-  local mounted=() p
-  for p in "${SB_RO[@]}"; do
-    p=$(abs "$p"); [ -e "$p" ] || continue
-    args+=(--ro-bind "$(readlink -f "$p")" "$p"); mounted+=("ro $p")
-  done
-  # shellcheck disable=SC2206
-  local state=(${SB_AGENT_STATE[$agent]:-})
-  for p in "${SB_RW[@]}" "${state[@]}" "$dir/work" "$dir/outbox"; do
-    p=$(abs "$p"); [ -e "$p" ] || continue
-    args+=(--bind "$(readlink -f "$p")" "$p"); mounted+=("rw $p")
-  done
-  args+=(--chdir "$dir/work")
-
-  # Environment: nothing leaks in but what is listed.
-  args+=(--clearenv
-    --setenv HOME "$HOME" --setenv USER "$USER" --setenv LOGNAME "$USER"
-    --setenv SHELL /run/current-system/sw/bin/bash
-    --setenv XDG_RUNTIME_DIR "$XDG_RUNTIME_DIR"
-    --setenv PATH "$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin"
-    --setenv NIX_SSL_CERT_FILE /etc/ssl/certs/ca-bundle.crt
-    --setenv SSL_CERT_FILE /etc/ssl/certs/ca-bundle.crt
-    --setenv AGENT_SANDBOX 1 --setenv AGENT_PROJECT "$name")
-  local v
-  for v in "${SB_PASSENV[@]}"; do
-    if [ -n "${!v:-}" ]; then args+=(--setenv "$v" "${!v}"); fi
-  done
-
-  # The contract, readable from inside: everything listed here may be read.
-  exec 3< <(printf 'agent-project %s: the files visible in this sandbox may be read and shared with the model.\n%s\n' "$name" "$(printf '%s\n' "${mounted[@]}")")
-  args+=(--ro-bind-data 3 /run/agent-sandbox)
-
+  sandbox_args "$name" "$dir" "$agent" "$net" "$x11"
   if [ "$verbose" = 1 ]; then
-    printf 'agent-project: %s\n' "${mounted[@]}" >&2
+    printf 'agent-project: %s\n' "${SB_MOUNTED[@]}" >&2
     printf 'agent-project: agent %s, command %s\n' "$agent" "$cmd" >&2
   fi
-  exec bwrap "${args[@]}" -- "$cmd" "$@"
+  exec bwrap "${SB_ARGS[@]}" --chdir "$dir/work" -- "$cmd" "$@"
 }
 
 # ----------------------------------------------------------------- outbox

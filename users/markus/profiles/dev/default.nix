@@ -4,6 +4,11 @@
 
   config = lib.mkIf config.profiles.dev {
     profiles.agentSandbox.enable = lib.mkDefault true;
+    # cabal links roam-server against libz; GHC's C compiler finds it only
+    # through LIBRARY_PATH. The same value inside the sandbox, so the build
+    # in `agent-project project` and the agent's own rebuilds work alike.
+    home.sessionVariables.LIBRARY_PATH = "${pkgs.zlib}/lib";
+    profiles.agentSandbox.env.LIBRARY_PATH = "${pkgs.zlib}/lib";
 
     programs = {
       fish.enable = true;
