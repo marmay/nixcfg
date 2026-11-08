@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, roam-server, ... }:
 {
   config = {
     fonts.fontconfig.enable = true;
@@ -6,7 +6,14 @@
     home.packages = with pkgs; [
       fira-code
       fira-code-symbols
+
     ];
+
+    programs.roam-server = {
+      enable = true;
+      daemon.enable = true;
+      syncTarget = "root@s.bghorn.ac.at:/var/lib/competences-lite/";
+    };
 
     services.emacs = {
       enable = true;
@@ -16,6 +23,7 @@
     };
 
     programs.emacs = {
+      enable = true;
       package = pkgs.emacs;
 
       extraPackages = epkgs: [
@@ -68,6 +76,7 @@
         (set-fringe-mode 10)
 
         (menu-bar-mode -1)
+        (setq-default indent-tabs-mode nil)        ;; Disable indent with tabs
 
         (eval-when-compile
           (require 'use-package))
@@ -165,6 +174,8 @@
               (setq org-agenda-custom-commands
                     `(;; match those tagged with :inbox:, are not scheduled, are not DONE.
                       ("ii" "unscheduled tasks" tags "-SCHEDULED={.+}-DEADLINE={.+}/!+TODO|+STARTED|+WAITING")))
+              (add-to-list 'org-file-apps
+                           '("\\.\\(docx?\\|odt\\|xlsx?\\|ods\\|pptx?\\|odp\\)\\'" . "xdg-open %s"))
             )
             (org-babel-do-load-languages
              'org-babel-load-languages
@@ -216,67 +227,23 @@
               :target (file+head "refs/''${citar-citekey}.org"
                                  ":PROPERTIES:\n:AUTHORS: ''${citar-author}\n:YEAR: ''${citar-date}\n:END:\n#+title: ''${citar-title}\n#+filetags: :lit:\n\n* Zusammenfassung\n\n* Offene Fragen\n")
               :unnarrowed t))
-          ;; One capture template for every note of the tree (Markus 2026-10-20: "provide
-          ;; a path and everything gets derived"): C-c n c, title, then ONE prompt, the
-          ;; path below roam (completion over the tree, .org optional). The path says
-          ;; what the note is, the stub follows – see `markus/roam-note-parse' for the
-          ;; kinds (plan, aufgabe, sequenz, pool, konzept, sop, it, termin, sonstiges)
-          ;; and `markus/roam-note-head' for the stubs. Blueprints:
-          ;;   plan     mathe/4/02-pythagoras/refl/2627_4a/2026-10-20.org (title
-          ;;            JJJJ-MM-TT/FACH/KLASSE/EINHEIT: Thema is a contract with roam-server)
-          ;;   aufgabe  mathe/4/02-pythagoras/aufgaben/s-06-im-deltoid.org (GRID from the siblings)
-          ;;   sequenz  mathe/4/02-pythagoras/sequenzen/gruppenarbeit-im-deltoid.org (FORMAT from the prefix)
-          ;;   pool     mathe/4/02-pythagoras/pools/allgemein.org
+          ;; One capture template for the notes roam-server does not make (C-c n c, n):
+          ;; konzept, sop, it, termin, sonstiges – title, then ONE prompt, the path
+          ;; below roam (completion over the tree, .org optional); the path says what
+          ;; the note is, the stub follows. Teaching notes come from roam-server's
+          ;; lists: C-c q p N (Planung), C-c q s N (Sequenz, Pool), C-c q a N
+          ;; (Aufgabe); sections inside a file with C-c n (2026-11-08).
           ;; Literature stays with "r" (citar), dailies with C-c n d.
-          (defvar markus/roam-faecher
-            '(("mathe" "mathe" "M")
-              ("geometrie" "geom" "GEOM")
-              ("informatik" "inf" "INF")
-              ("diggb" "diggb" "DIGGB"))
-            "Subject folder -> (tag kürzel).")
-          (defvar markus/roam-kapitel-kuerzel
-            '(("teilbarkeit" . "Tb")
-              ("grundlagen" . "Gr")
-              ("pythagoras" . "Py")
-              ("reelle-zahlen" . "Re")
-              ("sql" . "Sql")
-              ("netzwerk" . "Netzwerk")
-              ("linux" . "Linux")
-              ("word-projekt" . "Wp")
-              ("word" . "Word"))
-            "Chapter folder without its number prefix -> Kürzel; fallback is the capitalised folder name.")
-          (defvar markus/roam-sequenz-formate
-            '(("gruppenarbeit" "Gruppenarbeit" "gruppenarbeit")
-              ("projekt" "Projekt" "projekt")
-              ("übungsblatt" "Übungsblatt" "übungsblatt")
-              ("übungsstunde" "Übungsblatt" "übungsblatt")
-              ("erarbeitung" "Übungsblatt" "übungsblatt")
-              ("kann-ich-das" "Kann ich das?" "übungsblatt")
-              ("konsolidierung" "Ressource" "ressource"))
-            "File-name prefix of a sequence -> (FORMAT of its top section, tag).")
           (defun markus/roam-note-parse (rel)
             "Classify REL, a path relative to `org-roam-directory' (.org optional):
              a plist with :kind, :path (the file to create) and the fields the stub
-             needs, or nil. Kinds: plan (FACH/JAHR/KAPITEL/refl/KLASSE[/DATUM]), aufgabe
-             (…/aufgaben/[s-|q-]SLUG), sequenz (…/sequenzen/SLUG), pool (…/pools/SLUG),
-             konzept (FACH/konzepte/SLUG), sop (it/sop/SLUG), it (it/…/SLUG), termin
-             (vorträge|besprechungen/[DATUM-]SLUG), sonstiges (anything else)."
+             needs, or nil. Kinds: konzept (…/konzepte/SLUG), sop (it/sop/SLUG), it
+             (it/…/SLUG), termin (vorträge|besprechungen/[DATUM-]SLUG), sonstiges."
             (let* ((rel (replace-regexp-in-string "\\.org\\'" "" (directory-file-name rel)))
-                   (m (lambda (i) (match-string i rel)))
-                   (kap "\\`\\([^/]+\\)/\\([0-9]+\\)/\\([^/]+\\)/"))
+                   (m (lambda (i) (match-string i rel))))
               (cond
-               ((string-match (concat kap "refl/\\([0-9]\\{4\\}_[^/]+\\)\\(?:/\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)\\)?\\'") rel)
-                (let ((datum (or (funcall m 5) (format-time-string "%Y-%m-%d"))))
-                  (list :kind 'plan :fach (funcall m 1) :jahr (funcall m 2) :kapitel (funcall m 3) :klasse (funcall m 4) :datum datum
-                        :path (format "%s/%s/%s/refl/%s/%s.org" (funcall m 1) (funcall m 2) (funcall m 3) (funcall m 4) datum))))
-               ((string-match (concat kap "aufgaben/\\(s-\\|q-\\)?\\([^/]+\\)\\'") rel)
-                (list :kind 'aufgabe :fach (funcall m 1) :jahr (funcall m 2) :kapitel (funcall m 3) :praefix (or (funcall m 4) "") :slug (funcall m 5) :path (concat rel ".org")))
-               ((string-match (concat kap "sequenzen/\\([^/]+\\)\\'") rel)
-                (list :kind 'sequenz :fach (funcall m 1) :jahr (funcall m 2) :kapitel (funcall m 3) :slug (funcall m 4) :path (concat rel ".org")))
-               ((string-match (concat kap "pools/\\([^/]+\\)\\'") rel)
-                (list :kind 'pool :fach (funcall m 1) :jahr (funcall m 2) :kapitel (funcall m 3) :slug (funcall m 4) :path (concat rel ".org")))
-               ((string-match "\\`\\([^/]+\\)/konzepte/\\([^/]+\\)\\'" rel)
-                (list :kind 'konzept :fach (funcall m 1) :slug (funcall m 2) :path (concat rel ".org")))
+               ((string-match "\\`\\(.+\\)/konzepte/\\([^/]+\\)\\'" rel)
+                (list :kind 'konzept :fach (file-name-nondirectory (funcall m 1)) :slug (funcall m 2) :path (concat rel ".org")))
                ((string-match "\\`it/sop/\\([^/]+\\)\\'" rel)
                 (list :kind 'sop :slug (funcall m 1) :path (concat rel ".org")))
                ((string-match "\\`it/\\(?:.*/\\)?\\([^/]+\\)\\'" rel)
@@ -295,70 +262,21 @@
                        (p (markus/roam-note-parse rel)))
                   (when (string-match-p "\\`\\(refs\\|daily\\|klassen\\|library\\|data\\|hs-support\\|tex\\)/" rel)
                     (user-error "%s: dafür gibt es eine eigene Vorlage (r Literatur, C-c n d Tagebuch) oder keine Notiz" rel))
+                  (when (string-match-p "/\\(refl\\|aufgaben\\|sequenzen\\|pools\\)/" rel)
+                    (user-error "%s: Unterrichtsnotizen legt roam-server an – C-c q p N, C-c q s N, C-c q a N" rel))
                   (unless p (user-error "Kein Pfad unter roam: %s" rel))
                   (when (file-exists-p (expand-file-name (plist-get p :path) org-roam-directory))
                     (user-error "%s gibt es schon" (plist-get p :path)))
                   (setq org-roam-capture--info (plist-put org-roam-capture--info :note p))
                   p)))
           (defun markus/roam-note-path (&optional _node) (plist-get (markus/roam-note) :path))
-          (defun markus/roam-fach-tag (fach)
-            (or (nth 1 (assoc fach markus/roam-faecher)) fach))
-          (defun markus/roam-note-grid (p)
-            "The competence grid of a task: the GRID the sibling tasks name (the most
-             common one), else asked once."
-            (or (plist-get p :grid)
-                (let* ((dir (expand-file-name (format "%s/%s/%s/aufgaben" (plist-get p :fach) (plist-get p :jahr) (plist-get p :kapitel)) org-roam-directory))
-                       (grids (when (file-directory-p dir)
-                                (delq nil (mapcar (lambda (f)
-                                                    (with-temp-buffer
-                                                      (insert-file-contents f nil 0 4000)
-                                                      (when (re-search-forward "^:GRID:[ \t]+\\(.+?\\)[ \t]*$" nil t) (match-string 1))))
-                                                  (directory-files dir t "\\.org\\'")))))
-                       (best (car (car (sort (seq-group-by #'identity grids) (lambda (a b) (> (length (cdr a)) (length (cdr b))))))))
-                       (g (or best (read-string "Kompetenzraster (GRID): "))))
-                  (setq org-roam-capture--info (plist-put org-roam-capture--info :note (plist-put p :grid g)))
-                  g)))
-          (defun markus/roam-note-format (p)
-            "The FORMAT of a sequence: from the file-name prefix, else asked once."
-            (or (plist-get p :format)
-                (let* ((hit (seq-find (lambda (e) (string-prefix-p (car e) (plist-get p :slug))) markus/roam-sequenz-formate))
-                       (f (or (nth 1 hit) (completing-read "FORMAT: " (delete-dups (mapcar #'cadr markus/roam-sequenz-formate)) nil nil))))
-                  (setq org-roam-capture--info (plist-put org-roam-capture--info :note (plist-put (plist-put p :format f) :format-tag (or (nth 2 hit) "sequenz"))))
-                  f)))
           (defun markus/roam-note-head (&optional node)
-            "The head of the new note: properties, title, tags and the stub sections, by kind."
+            "The head of the new note: title, tags and the stub sections, by kind."
             (let* ((p (markus/roam-note))
                    (title (org-roam-node-title (or node org-roam-capture--node)))
-                   (kind (plist-get p :kind))
-                   (fach (plist-get p :fach))
-                   (ftag (markus/roam-fach-tag fach))
-                   (todo (lambda (&rest secs) (mapconcat (lambda (s) (format "* %s :todo:\n\n" s)) secs ""))))
-              (pcase kind
-                ('plan
-                 (let* ((kap (replace-regexp-in-string "\\`[0-9]+-" "" (plist-get p :kapitel)))
-                        (klasse (replace-regexp-in-string "\\`[0-9]\\{4\\}_" "" (plist-get p :klasse)))
-                        (kuerzel (format "%s/%s/%s" (or (nth 2 (assoc fach markus/roam-faecher)) (upcase fach)) klasse
-                                         (or (cdr (assoc kap markus/roam-kapitel-kuerzel)) (capitalize kap)))))
-                   (format ":PROPERTIES:\n:DATE:     %s\n:END:\n#+title: %s/%s: %s\n#+filetags: :%s:refl:\n\n* Themen\n\n* Stundenplanung\n\n* Stundenablauf :todo:\n* Reflexion :todo:\n* Auswirkungen :todo:\n"
-                           (plist-get p :datum) (plist-get p :datum) kuerzel title ftag)))
-                ('aufgabe
-                 (let ((grid (markus/roam-note-grid p))
-                       (role (pcase (plist-get p :praefix) ("s-" ":standard") ("q-" ":querschnitt") (_ ""))))
-                   (concat (format ":PROPERTIES:\n:GRID:     %s\n:ROW:      %s\n:END:\n#+title: %s: %s\n#+filetags: :%s:aufgabe%s:\n\n" grid title grid title ftag role)
-                           (funcall todo "Typisches Aufgabenformat" "Varianten" "Erweiterungen" "Lehrplanbezug" "Voraussetzungen" "Fehlerbilder" "Merksätze")
-                           "* Level\n\n** Wesentlich\n\n** Mittelstufe\n\n** Fortgeschritten\n\n"
-                           (funcall todo "Sachanwendungen" "Folgeaufgaben")
-                           "* Aufgaben\n\n** Thin-Sliced\n\n| Ref |   | Level |\n|-----+---+-------|\n|     |   |       |\n")))
-                ('sequenz
-                 (let* ((fmt (markus/roam-note-format p))
-                        (ftag2 (plist-get (markus/roam-note) :format-tag))
-                        (first (pcase fmt
-                                 ((or "Gruppenarbeit" "Projekt") "** M1 \n:PROPERTIES:\n:MEILENSTEIN: M1\n:TASKS:    \n:END:\n\n")
-                                 ((or "Übungsblatt" "Kann ich das?") "** \n:PROPERTIES:\n:REF:      \n:TASKS:    \n:END:\n\n")
-                                 (_ ""))))
-                   (format "#+title: %s: %s\n#+filetags: :%s:%s:\n\n* %s: %s\n:PROPERTIES:\n:FORMAT:   %s\n:END:\n\n%s" fmt title ftag ftag2 fmt title fmt first)))
-                ('pool
-                 (format "#+title: Aufgabenpool: %s\n#+filetags: :%s:aufgabenpool:\n\n* Aufgabenpool %s\n:PROPERTIES:\n:FORMAT:   Aufgabenpool\n:END:\n\n" title ftag title))
+                   ;; the subject tag is the folder's name, as roam-server writes it
+                   (ftag (replace-regexp-in-string "-" "_" (or (plist-get p :fach) ""))))
+              (pcase (plist-get p :kind)
                 ('konzept (format "#+title: %s\n#+filetags: :%s:konzept:\n\n" title ftag))
                 ('sop (format "#+title: %s\n#+filetags: :sop:\n\n" title))
                 ('it (format "#+title: %s\n#+filetags: :it:\n\n" title))
@@ -536,9 +454,9 @@
               ;; roam-server.el ist schon geladen (siehe unten); die Tasten (C-c g/b/e/r/t/p/u) liegen in roam-mode, siehe C-h m
               (lsp-register-client
                (make-lsp-client
-                :new-connection (lsp-stdio-connection
-                                 '("/home/markus/roam/hs-support/dist-newstyle/build/x86_64-linux/ghc-9.10.3/hs-support-0.1.0.0/x/roam-server/build/roam-server/roam-server" "lsp"))
-                ;; nur für org-Dateien unter ~/roam
+                :new-connection (list :connect #'roam-lsp-connection
+		                      :test? (lambda () t))
+                :notification-handlers (lsp-ht ("roam/updated" #'roam--lsp-on-updated))
                 :activation-fn (lambda (file-name _mode)
                                  (and (derived-mode-p 'org-mode)
                                       (string-prefix-p (expand-file-name "~/roam/") file-name)))
@@ -550,9 +468,9 @@
         ;; (roam-global-mode, aus jedem Puffer, mit aktiver Klasse/Fach/Kapitel; C-c q k wählt).
         ;; Beim Start geladen, damit C-c q ohne roam-Puffer geht; lsp-mode kommt erst mit dem
         ;; ersten org-Puffer unter ~/roam.
-        (load "/home/markus/roam/hs-support/server/emacs/roam-server.el")
-        ;; Klassendateien per C-c u an die competences-lite-Instanzen, Abgaben zurück
-        (setq roam-sync-target "markus@s.bghorn.ac.at:/var/lib/competences-lite/")
+        ;; das Paket kommt aus programs.roam-server (home-manager), passend zum
+        ;; Server und zu roam-scan; das sync-target steht in dessen config.toml
+        (require 'roam-server)
         (roam-global-mode 1)
         ;; aktive Klasse, Fach und Kapitel (roam-klasse, roam-fach, roam-kapitel-alist) über Neustarts hinweg
         (savehist-mode 1)
@@ -757,4 +675,3 @@
     home.file.".emacs.d/templates".source = ./tempel-templates;
   };
 }
-

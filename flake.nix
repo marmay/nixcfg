@@ -21,8 +21,12 @@
     url = "github:Infinidoge/nix-minecraft";
     inputs.nixpkgs.follows = "nixpkgs";
   };
+  inputs.roam-server = {
+    url = "git+file:///home/markus/Dokumente/Repos/roam-server?ref=main";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
-  outputs = { self, nixpkgs, home-manager, nixos-hardware, agenix, flake-utils, davinci-convert, nix-minecraft, ... }@inputs:
+  outputs = { self, nixpkgs, home-manager, nixos-hardware, agenix, flake-utils, davinci-convert, nix-minecraft, roam-server, ... }@inputs:
   let
     myOverlays = (import ./bits/overlays/all.nix);
     mkUserPc = { path, system ? "x86_64-linux", extra-modules ? [] }: nixpkgs.lib.nixosSystem {
@@ -37,6 +41,7 @@
 	    nixpkgs.overlays = [ self.overlays.default ];
             home-manager.useGlobalPkgs = true;
             home-manager.useUserPackages = true;
+            home-manager.sharedModules = [ roam-server.homeManagerModules.default ];
           }
           agenix.nixosModules.default
           ./bits/system
