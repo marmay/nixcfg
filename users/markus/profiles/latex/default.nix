@@ -20,6 +20,7 @@
 	  arydshln
 	  background
 	  biblatex
+	  cancel
 	  capt-of
 	  cnltx
 	  cntformats
@@ -61,6 +62,8 @@
 	  pgfopts
 	  pgfplots
 	  preprint
+          preview
+          qrcode
 	  standalone
 	  tabto-ltx
 	  tabularray
