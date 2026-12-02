@@ -11,14 +11,12 @@
     boot.enableContainers = true;
 
     system.stateVersion = "24.05";
-
     networking = {
       hostName = "mnb";
       networkmanager.enable = true;
     };
     hardware.acpilight.enable = true;
     programs.localsend.enable = true;
-
     services.fprintd.enable = true;
     services.fprintd.tod.enable = true;
     services.fprintd.tod.driver = pkgs.libfprint-2-tod1-goodix;
@@ -88,6 +86,6 @@
     marmar.users.gabriel.enable = true;
     home-manager.users.gabriel.profiles.school = true;
 
-    networking.firewall.allowedTCPPorts = [ 80 ];
+    networking.firewall.allowedTCPPorts = [ 80 8000 ];
   };
 }

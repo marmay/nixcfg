@@ -13,6 +13,16 @@
       enable = true;
       daemon.enable = true;
       syncTarget = "root@s.bghorn.ac.at:/var/lib/competences-lite/";
+      stundenplanLink = "~/.config/roam-server/webuntis-link";
+      klassenbuchAb = "2026-09-01";
+      webuntis = {
+        url = "https://bghorn.webuntis.com/";
+        firefoxHost.enable = true;
+      };
+      teams = {
+        tenant = "8231a750-d332-4112-83f2-e3d5f67c6f7a";
+        client = "cdd05ba9-e29c-4ffa-abde-2e7a63b5cad6";
+      };
     };
 
     services.emacs = {
@@ -163,17 +173,23 @@
             (setq org-id-link-to-org-use-id t)
             (progn
               (load-library "find-lisp")
-              ;; ~/org is not there in the agent sandbox (agent-project run --x11 -- emacs)
-              (when (file-directory-p "/home/markus/org")
-                (setq org-agenda-files
-                   (find-lisp-find-files "/home/markus/org" "\.org$")))
+              ;; the agenda files: ~/org and roam's todo/ (backlog, konten.org), not
+              ;; its archive/; neither is there in the agent sandbox
+              ;; (agent-project run --x11 -- emacs)
+              (setq org-agenda-files
+                    (append
+                     (when (file-directory-p "/home/markus/org")
+                       (find-lisp-find-files "/home/markus/org" "\.org$"))
+                     (when (file-directory-p "/home/markus/roam/todo")
+                       (seq-remove (lambda (f) (string-match-p "/archive/" f))
+                                   (find-lisp-find-files "/home/markus/roam/todo" "\.org$")))))
               (setq org-agenda-skip-deadline-prewarning-if-scheduled t)
-              (setq org-agenda-skip-function '(org-agenda-skip-entry-if 'todo '("GEPLANT" "GEHALTEN" "DONE")))
+              (setq org-agenda-skip-function '(org-agenda-skip-entry-if 'todo 'done))
               (setq org-enforce-todo-dependencies t)
               (setq org-agenda-dim-blocked-tasks t)
               (setq org-agenda-custom-commands
-                    `(;; match those tagged with :inbox:, are not scheduled, are not DONE.
-                      ("ii" "unscheduled tasks" tags "-SCHEDULED={.+}-DEADLINE={.+}/!+TODO|+STARTED|+WAITING")))
+                    `(;; open tasks that are neither scheduled nor have a deadline
+                      ("ii" "unscheduled tasks" tags "-SCHEDULED={.+}-DEADLINE={.+}/!+TODO|+DOING")))
               (add-to-list 'org-file-apps
                            '("\\.\\(docx?\\|odt\\|xlsx?\\|ods\\|pptx?\\|odp\\)\\'" . "xdg-open %s"))
             )
@@ -208,9 +224,7 @@
                  ("C-c n f" . org-roam-node-find)
                  ("C-c n g" . org-roam-graph)
                  ("C-c n i" . org-roam-node-insert)
-                 ("C-c n c" . org-roam-capture)
-                 ;; Dailies
-                 ("C-c n j" . org-roam-dailies-capture-today))
+                 ("C-c n c" . org-roam-capture))
           :config
           ;; If you're using a vertical completion framework, you might want a more informative completion interface
           (setq org-roam-database-connector 'sqlite-builtin)
@@ -233,7 +247,7 @@
           ;; the note is, the stub follows. Teaching notes come from roam-server's
           ;; lists: C-c q p N (Planung), C-c q s N (Sequenz, Pool), C-c q a N
           ;; (Aufgabe); sections inside a file with C-c n (2026-11-08).
-          ;; Literature stays with "r" (citar), dailies with C-c n d.
+          ;; Literature stays with "r" (citar), dailies with C-c q d.
           (defun markus/roam-note-parse (rel)
             "Classify REL, a path relative to `org-roam-directory' (.org optional):
              a plist with :kind, :path (the file to create) and the fields the stub
@@ -261,7 +275,7 @@
                        (rel (directory-file-name (file-relative-name abs org-roam-directory)))
                        (p (markus/roam-note-parse rel)))
                   (when (string-match-p "\\`\\(refs\\|daily\\|klassen\\|library\\|data\\|hs-support\\|tex\\)/" rel)
-                    (user-error "%s: dafür gibt es eine eigene Vorlage (r Literatur, C-c n d Tagebuch) oder keine Notiz" rel))
+                    (user-error "%s: dafür gibt es eine eigene Vorlage (r Literatur, C-c q d Tagebuch) oder keine Notiz" rel))
                   (when (string-match-p "/\\(refl\\|aufgaben\\|sequenzen\\|pools\\)/" rel)
                     (user-error "%s: Unterrichtsnotizen legt roam-server an – C-c q p N, C-c q s N, C-c q a N" rel))
                   (unless p (user-error "Kein Pfad unter roam: %s" rel))
@@ -291,49 +305,19 @@
              '("n" "neu (Pfad unter roam)" plain "%?"
               :target (file+head "''${markus/roam-note-path}" "''${markus/roam-note-head}")
               :unnarrowed t))
-          ;; org-roam.el does not load org-roam-dailies; only its commands are autoloaded,
-          ;; so the keymap has to be required before it can be bound.
-          (require (quote org-roam-dailies))
-          (define-key global-map (kbd "C-c n d") org-roam-dailies-map)
-          ;; Dailies: daily/YYYY-MM-DD.org with DATE property, :daily: tag and the
-          ;; agreed sections. The Tagesplan is pre-filled from the org agenda files:
-          ;; lessons (entries with a SUBJECT property) and other dated entries of
-          ;; the day as id: links, plus the unchecked items under "Nicht geschafft"
-          ;; of the previous daily as Übertrag. Structure lives in the head, so
-          ;; capturing into an existing daily appends nothing.
+          (setq roam-scan-kamera "*Document*Scanner*;*")
+          ;; Dailies (C-c q d, roam-daily.el of roam-server): daily/YYYY-MM-DD.org;
+          ;; roam-server fills the empty "* Agenda" (Today, Urgent, Continue,
+          ;; Scheduled) from the agenda files and the timetable, the template adds
+          ;; the unchecked items under "Nicht geschafft" of the previous daily.
+          ;; org-roam does not load org-roam-dailies by itself (only its commands
+          ;; are autoloaded); roam-server binds C-c q d once it is loaded.
+          (require 'org-roam-dailies)
           (defun markus/roam-capture-time ()
             "The day being captured: the dailies' override, else the capture default, else now."
             (or (org-roam-capture--get :override-default-time)
                 (org-capture-get :default-time)
                 (current-time)))
-          (defun markus/roam-daily-entries (day)
-            "Entries of the agenda files dated DAY (YYYY-MM-DD) as (time lesson-p id heading)."
-            (let ((rx (concat "<" (regexp-quote day))) items)
-              (dolist (file (org-agenda-files))
-                (with-current-buffer (find-file-noselect file)
-                  (let ((was-modified (buffer-modified-p)))
-                    (org-with-wide-buffer
-                     (org-map-entries
-                      (lambda ()
-                        (let ((ts (or (org-entry-get nil "DEADLINE")
-                                      (org-entry-get nil "SCHEDULED")
-                                      (org-entry-get nil "TIMESTAMP"))))
-                          (when (and ts (string-match-p rx ts)
-                                     (not (member (org-get-todo-state) org-done-keywords)))
-                            (push (list (if (string-match "\\([0-9][0-9]:[0-9][0-9]\\)" ts) (match-string 1 ts) "")
-                                        (and (org-entry-get nil "SUBJECT") t)
-                                        (org-id-get-create)
-                                        (org-get-heading t t t t))
-                                  items))))))
-                    (when (and (not was-modified) (buffer-modified-p))
-                      (save-buffer)))))
-              (sort items (lambda (a b) (string< (car a) (car b))))))
-          (defun markus/roam-daily-items (entries)
-            (mapconcat (lambda (e)
-                         (format "- [ ] %s[[id:%s][%s]]"
-                                 (if (string-empty-p (nth 0 e)) "" (concat (nth 0 e) " "))
-                                 (nth 2 e) (nth 3 e)))
-                       entries "\n"))
           (defun markus/roam-daily-previous (day)
             "The latest daily before DAY as (date id items), ITEMS being the unchecked
              lines under its \"Nicht geschafft\" heading, or nil."
@@ -354,27 +338,19 @@
                         (while (re-search-forward "^- \\[ \\] .*\\(\n  .*\\)*" end t)
                           (push (match-string 0) items))))
                     (list prev id (nreverse items)))))))
-          (defun markus/roam-daily-plan (&optional _node)
-            "Pre-filled Tagesplan subsections for the captured day."
-            (let* ((day (format-time-string "%Y-%m-%d" (markus/roam-capture-time)))
-                   (entries (markus/roam-daily-entries day))
-                   (lessons (seq-filter (lambda (e) (nth 1 e)) entries))
-                   (others (seq-remove (lambda (e) (nth 1 e)) entries))
-                   (prev (markus/roam-daily-previous day))
-                   (sections
-                    (append
-                     (when lessons (list (concat "** Stunden\n\n" (markus/roam-daily-items lessons))))
-                     (when others (list (concat "** Termine\n\n" (markus/roam-daily-items others))))
-                     (when (and prev (nth 2 prev))
-                       (list (format "** Übertrag von %s\n\n%s"
-                                     (if (nth 1 prev) (format "[[id:%s][%s]]" (nth 1 prev) (nth 0 prev)) (nth 0 prev))
-                                     (mapconcat #'identity (nth 2 prev) "\n"))))
-                     (list "** Sonstiges\n"))))
-              (mapconcat #'identity sections "\n\n")))
+          (defun markus/roam-daily-uebertrag (&optional _node)
+            "The unchecked items under \"Nicht geschafft\" of the previous daily as
+             a section of their own, or nothing."
+            (let ((prev (markus/roam-daily-previous (format-time-string "%Y-%m-%d" (markus/roam-capture-time)))))
+              (if (and prev (nth 2 prev))
+                  (format "* Übertrag von %s\n\n%s\n\n"
+                          (if (nth 1 prev) (format "[[id:%s][%s]]" (nth 1 prev) (nth 0 prev)) (nth 0 prev))
+                          (mapconcat #'identity (nth 2 prev) "\n"))
+                "")))
           (setq org-roam-dailies-capture-templates
                 '(("d" "default" plain "%?"
                    :target (file+head "%<%Y-%m-%d>.org"
-                                      ":PROPERTIES:\n:DATE:     %<%Y-%m-%d>\n:END:\n#+title: %<%Y-%m-%d>\n#+filetags: :daily:\n\n* Tagesplan\n\n''${markus/roam-daily-plan}\n* Neues und Außerplanmäßiges\n\n* Nicht geschafft\n\n* Reflexion\n\n")
+                                      ":PROPERTIES:\n:DATE:     %<%Y-%m-%d>\n:END:\n#+title: %<%Y-%m-%d>\n#+filetags: :daily:\n\n* Agenda\n\n''${markus/roam-daily-uebertrag}* Neues und Außerplanmäßiges\n\n* Nicht geschafft\n\n* Reflexion\n\n")
                    :unnarrowed t)))
           ;; If using org-roam-protocol
           (require 'org-roam-protocol))

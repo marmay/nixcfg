@@ -1,11 +1,11 @@
 {
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
   inputs.agenix = {
     url = "github:ryantm/agenix";
     inputs.nixpkgs.follows = "nixpkgs";
   };
   inputs.home-manager = {
-    url = "github:nix-community/home-manager/release-26.05";
+    url = "github:nix-community/home-manager/release-26.11";
     inputs.nixpkgs.follows = "nixpkgs";
   };
   inputs.flake-utils = {
@@ -16,13 +16,14 @@
   };
   inputs.davinci-convert = {
     url = "github:marmay/davinci-convert";
+    inputs.nixpkgs.follows = "nixpkgs";
   };
   inputs.nix-minecraft = {
     url = "github:Infinidoge/nix-minecraft";
     inputs.nixpkgs.follows = "nixpkgs";
   };
   inputs.roam-server = {
-    url = "git+file:///home/markus/Dokumente/Repos/roam-server?ref=main";
+    url = "git+file:///home/markus/devel/hs/roam-server?ref=main";
     inputs.nixpkgs.follows = "nixpkgs";
   };
 

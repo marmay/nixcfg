@@ -78,6 +78,11 @@ in
         virtualHosts."bu-ki.at" = {
           enableACME = true;
           forceSSL = true;
+          locations."/".extraConfig = ''
+            root /srv/public_html/jakob;
+            index  index.html index.htm;
+            autoindex on;
+          '';
           locations."~ ^/~(.+?)(/.*)?$".extraConfig = ''
             alias /srv/public_html/$1$2;
             index  index.html index.htm;
