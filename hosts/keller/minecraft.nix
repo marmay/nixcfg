@@ -1,38 +1,65 @@
 { config, lib, pkgs, inputs, ... }:
 let
-  mcVersion = "1.20.1";
-  forgeBuild = "47.3.22";                       # pick current 1.20.1 build
-  forgeVersion = "${mcVersion}-${forgeBuild}";
-  jre = pkgs.temurin-bin-17;                    # 1.20.1 wants Java 17
+  forge-1-20-1 = { jre = pkgs.temurin-bin-17; version = "1.20.1-47.3.22"; hash = "sha256-uB4WO6JAvkr269z92xPvZcoX/Grrylyu2iBoxH2rzPs="; };
+  forge-1-7-10 = { jre = pkgs.temurin-bin-8; version = "1.7.10-10.13.4.1614-1.7.10"; hash = "sha256-pdYHV9izBZOSM6lC1Ql/p4gW0RbvkILAMGb+Zp4BDH8="; };
 
-  installer = pkgs.fetchurl {
-    url = "https://maven.minecraftforge.net/net/minecraftforge/forge/${forgeVersion}/forge-${forgeVersion}-installer.jar";
-    hash = "sha256-uB4WO6JAvkr269z92xPvZcoX/Grrylyu2iBoxH2rzPs=";
+  installer = s: pkgs.fetchurl {
+    url = "https://maven.minecraftforge.net/net/minecraftforge/forge/${s.version}/forge-${s.version}-installer.jar";
+    hash = s.hash;
   };
 
-  forge-server = pkgs.writeShellScriptBin "minecraft-server" ''
-    if [ ! -f libraries/net/minecraftforge/forge/${forgeVersion}/unix_args.txt ]; then
-      ${jre}/bin/java -jar ${installer} --installServer
+  forge-server = s: pkgs.writeShellScriptBin "minecraft-server" ''
+    if [ ! -f "./forge-${s.version}-universal.jar" ]; then
+      ${s.jre}/bin/java -jar ${installer s} --installServer
       rm -f installer.log run.sh run.bat user_jvm_args.txt
     fi
-    exec ${jre}/bin/java "$@" \
-      @libraries/net/minecraftforge/forge/${forgeVersion}/unix_args.txt nogui
+    exec ${s.jre}/bin/java "$@" -jar "./forge-${s.version}-universal.jar" nogui
   '';
+
 in
 {
   config =
   {
     nixpkgs.overlays = [ inputs.nix-minecraft.overlay ];
     nixpkgs.config.allowUnfree = true;
-    networking.firewall.allowedUDPPorts = [ 24454 ];
+    networking.firewall.allowedTCPPorts = [ 24465 ];
+    networking.firewall.allowedUDPPorts = [ 24454 24455 24465 ];
     services.minecraft-servers = {
       enable = true;
       eula = true;
       openFirewall = true;
       servers = {
+        lord-of-the-rings = {
+	  enable = true;
+          package = forge-server forge-1-7-10;
+          serverProperties = {
+            online-mode = false;
+            server-port = 24455;
+            level-name = "middleearth";
+            level-type = "middleearth";
+            allow-nether = true;
+            enable-rcon = true;
+            "rcon.port" = 24465;
+            "rcon.password" = "********";
+          };
+          whitelist = {};
+          symlinks = {
+            mods = pkgs.linkFarmFromDrvs "mods" (builtins.attrValues {
+              LordOfTheRings = pkgs.stdenv.mkDerivation {
+                name = "minecraft-mod-lord-of-the-rings-36.15.jar";
+                src = ./minecraft-mods/.;
+                phases = [ "unpackPhase" "installPhase" ];
+                installPhase = ''
+                  cp $src/LOTRModv36.15.jar $out
+                '';
+              };
+            });
+          };
+        };
+
         main = {
           enable = true;
-          package = forge-server;
+          package = forge-server forge-1-20-1;
           serverProperties = {
             online-mode = false;
           };
