@@ -778,11 +778,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796322458,
-        "narHash": "sha256-rLEaafjmAyzzktfgocZt/rjZvObYdQt4fJUV7+Hf4iI=",
+        "lastModified": 1796542832,
+        "narHash": "sha256-1zNmMKaEAFsOPB/0FezD7vONUueQ3qgGmon9VDOfNsg=",
         "ref": "main",
-        "rev": "f1092c2a8999f9a5fab156aade82e84b4ddf1e7f",
-        "revCount": 871,
+        "rev": "c5183ebeb49ca75a4847f634f0413458532fb4db",
+        "revCount": 875,
         "type": "git",
         "url": "file:///home/markus/devel/hs/roam-server"
       },

@@ -22,6 +22,7 @@
       teams = {
         tenant = "8231a750-d332-4112-83f2-e3d5f67c6f7a";
         client = "cdd05ba9-e29c-4ffa-abde-2e7a63b5cad6";
+        absender = "Markus Mayr";
       };
     };
 
