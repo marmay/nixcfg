@@ -33,7 +33,7 @@
       nvidiaGpuSupport = true;
       printingSupport = true;
       scanningSupport = true;
-      swaySupport = true;
+      swaySupport = false;
       steam = true;
       uefi = true;
       xmonad.enable = true;
@@ -44,7 +44,7 @@
     home-manager.users.markus.profiles.agda = true;
     home-manager.users.markus.profiles.gui = true;
     home-manager.users.markus.profiles.dev = true;
-    home-manager.users.markus.profiles.sway = true;
+    home-manager.users.markus.profiles.sway = false;
     home-manager.users.markus.profiles.photo = true;
     home-manager.users.markus.profiles.school = true;
 
@@ -67,18 +67,14 @@
     services.postgresql.enable = true;
     services.postgresql.ensureUsers = [ { name = "markus"; ensureDBOwnership = true; ensureClauses = { superuser = true; }; } ];
     services.postgresql.ensureDatabases = [ "markus" ];
+    services.postgresql.package = pkgs.postgresql_17;
 
     environment.etc."sysctl.d/99-for-hogwarts-legacy.conf".text = ''
       vm.max_map_count=1048576
     '';
 
-    #hardware.nvidia.package = config.boot.kernelPackages.nvidiaPackages.mkDriver {
-    #  version = "555.52.04";
-    #  sha256_64bit = "sha256-nVOubb7zKulXhux9AruUTVBQwccFFuYGWrU1ZiakRAI=";
-    #  sha256_aarch64 = lib.fakeSha256;
-    #  openSha256 = lib.fakeSha256;
-    #  settingsSha256 = "sha256-PMh5efbSEq7iqEMBr2+VGQYkBG73TGUh6FuDHZhmwHk=";
-    #  persistencedSha256 = lib.fakeSha256;
-    #};
+    environment.systemPackages = with pkgs; [
+      llama-cpp-cuda
+    ];
   };
 }
